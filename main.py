@@ -15,7 +15,7 @@ GROUP_ID = -1001234567890                  # ID закрытой группы
 SECOND_BOT_USERNAME = "ApexPresentaion01bot"   # Юзернейм второго бота БЕЗ @
 
 TOKEN = TOKEN.strip()
-API = f"https://telegram.org{TOKEN}/"
+API = "https://" + "api.telegram.org/bot" + TOKEN + "/"
 
 # =====================================
 # БАЗА ДАННЫХ
@@ -204,7 +204,7 @@ def save_order(chat_id, user):
 
     users.pop(chat_id, None)
 
-    support_link = f"https://t.me{SECOND_BOT_USERNAME}?start={number}"
+    support_link = "https://" + f"t.me/{SECOND_BOT_USERNAME}?start={number}"
 
     send(
         chat_id,
@@ -305,11 +305,13 @@ def start_support(chat_id, username):
     ticket_id = cursor.lastrowid
     support_mode.add(chat_id)
 
+    support_link = "https://" + f"t.me/{SECOND_BOT_USERNAME}"
+
     send(
         chat_id,
         f"Обращение №{ticket_id} создано.\n\n"
         "Напиши свой вопрос, или перейди напрямую в чат с менеджером:\n"
-        f"https://t.me{SECOND_BOT_USERNAME}",
+        f"{support_link}",
         [["Закрыть обращение"], ["В меню"]]
     )
 
@@ -362,7 +364,3 @@ def close_client_support(chat_id):
 
 # =====================================
 # АДМИНИСТРАТОР
-# =====================================
-
-def admin_command(chat_id, text):
-    if chat_id != ADMIN_ID:
