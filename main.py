@@ -3,7 +3,7 @@ import time
 import random
 import requests
 
-print("=== APEX BOT ===")
+print("=== APEX BOT ===", flush=True)
 
 # =====================================
 # НАСТРОЙКИ
@@ -11,11 +11,11 @@ print("=== APEX BOT ===")
 
 TOKEN = "9294875776:AAEiSo3I8x1pu5KGpnNtU8wQ_XKuFYcxpEk"
 ADMIN_ID = 1466471916
-GROUP_ID = -1001234567890                  # ID закрытой группы с обоими ботами
+GROUP_ID = -1001234567890                  # ID закрытой группы
 SECOND_BOT_USERNAME = "ApexPresentaion01bot"   # Юзернейм второго бота БЕЗ @
 
 TOKEN = TOKEN.strip()
-API = f"https://api.telegram.org/bot{TOKEN}/"
+API = f"https://telegram.org{TOKEN}/"
 
 # =====================================
 # БАЗА ДАННЫХ
@@ -47,6 +47,26 @@ db.execute("""
 CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number
 ON orders(order_number)
 """)
+
+db.execute("""
+CREATE TABLE IF NOT EXISTS support_chats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT,
+    status TEXT DEFAULT 'Открыт'
+)
+""")
+
+db.execute("""
+CREATE TABLE IF NOT EXISTS support_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER,
+    sender TEXT,
+    message TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+)
+""")
+
 db.commit()
 
 # =====================================
@@ -61,6 +81,7 @@ TARIFFS = [
 ]
 
 users = {}
+support_mode = set()
 
 # =====================================
 # TELEGRAM API
@@ -87,16 +108,20 @@ def username_of(user):
 
 
 # =====================================
-# МЕНЮ И УСЛУГИ
+# ГЛАВНОЕ МЕНЮ И УСЛУГИ
 # =====================================
 
 def menu(chat_id):
     keyboard = [
         ["Оформить заказ"],
         ["Наши услуги", "Мои заказы"],
-        ["💬 Связаться с менеджером"]
+        ["💬 Поддержка"]
     ]
-    send(chat_id, "APEX — презентации на высшем уровне.\n\nВыбери нужный раздел:", keyboard)
+    send(
+        chat_id,
+        "APEX — презентации на высшем уровне.\n\nВыбери нужный раздел:",
+        keyboard
+    )
 
 
 def show_services(chat_id):
@@ -110,7 +135,8 @@ def show_services(chat_id):
         "Ручная работа, индивидуальный дизайн, переходы и детали.\n\n"
         "APEX PROJECT — 3000–5000 ₽\n"
         "Комплексная работа: презентация, документ проекта, анкета и информационная брошюра.\n\n"
-        "Указанные цены действуют при заказе за неделю и более до сдачи."
+        "Указанные цены действуют при заказе за неделю и более до сдачи.\n"
+        "Условия срочности уточняются при оформлении."
     )
     send(chat_id, text)
 
@@ -149,7 +175,7 @@ def ask_next(chat_id):
         send(
             chat_id,
             "4/4. Дополнительные пожелания:\n"
-            "Количество слайдов, требования учителя, стиль оформления.\n\n"
+            "Количество слайдов, требования учителя, стиль оформления и другие детали.\n\n"
             "Если пожеланий нет, напиши: Нет.",
             [["Отмена"]]
         )
@@ -180,19 +206,18 @@ def save_order(chat_id, user):
 
     support_link = f"https://t.me{SECOND_BOT_USERNAME}?start={number}"
 
-    # 1. Сообщение клиенту со ссылкой на второго бота
     send(
         chat_id,
         "СПАСИБО ЗА ЗАКАЗ!\n\n"
+        "Твоя заявка успешно оформлена.\n\n"
         f"Номер заказа: {number}\n"
         f"Тариф: {data['tariff']}\n"
         f"Предмет: {data['subject']}\n"
         f"Тема: {data['topic']}\n"
         f"Срок: {data['deadline']}\n\n"
-        f"Для общения с менеджером и уточнения деталей перейди в бот поддержки:\n{support_link}"
+        f"Для общения с менеджером перейди во второго бота:\n{support_link}"
     )
 
-    # 2. Карточка заявки в общую закрытую группу (для пересылки во второго бота)
     group_card = (
         f"🆕 ЗАЯВКА {number}\n"
         f"Клиент: @{uname} [ID:{chat_id}]\n"
@@ -203,12 +228,12 @@ def save_order(chat_id, user):
         f"Пожелания: {data['details']}\n"
         f"Статус: Новая"
     )
+
     try:
         send(GROUP_ID, group_card)
     except Exception as e:
-        print("Ошибка отправки в группу:", e)
+        print("Ошибка отправки в группу:", e, flush=True)
 
-    # 3. Уведомление админу в личку
     send(
         ADMIN_ID,
         f"{group_card}\n\n"
@@ -219,10 +244,17 @@ def save_order(chat_id, user):
     menu(chat_id)
 
 
+# =====================================
+# МОИ ЗАКАЗЫ
+# =====================================
+
 def my_orders(chat_id):
     rows = db.execute("""
         SELECT order_number, tariff, topic, status
-        FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 20
+        FROM orders
+        WHERE user_id = ?
+        ORDER BY id DESC
+        LIMIT 20
     """, (chat_id,)).fetchall()
 
     if not rows:
@@ -241,109 +273,96 @@ def my_orders(chat_id):
 
 
 # =====================================
+# ПОДДЕРЖКА
+# =====================================
+
+def get_open_chat(user_id):
+    return db.execute("""
+        SELECT * FROM support_chats
+        WHERE user_id = ? AND status = 'Открыт'
+        ORDER BY id DESC LIMIT 1
+    """, (user_id,)).fetchone()
+
+
+def start_support(chat_id, username):
+    chat = get_open_chat(chat_id)
+    if chat:
+        support_mode.add(chat_id)
+        send(
+            chat_id,
+            f"У тебя уже есть открытое обращение №{chat['id']}.\n\n"
+            "Напиши сообщение, и оно будет отправлено поддержке.\n"
+            "Для завершения нажми «Закрыть обращение».",
+            [["Закрыть обращение"], ["В меню"]]
+        )
+        return
+
+    cursor = db.execute(
+        "INSERT INTO support_chats (user_id, username) VALUES (?, ?)",
+        (chat_id, username)
+    )
+    db.commit()
+    ticket_id = cursor.lastrowid
+    support_mode.add(chat_id)
+
+    send(
+        chat_id,
+        f"Обращение №{ticket_id} создано.\n\n"
+        "Напиши свой вопрос, или перейди напрямую в чат с менеджером:\n"
+        f"https://t.me{SECOND_BOT_USERNAME}",
+        [["Закрыть обращение"], ["В меню"]]
+    )
+
+    send(
+        ADMIN_ID,
+        "НОВОЕ ОБРАЩЕНИЕ В ПОДДЕРЖКУ\n\n"
+        f"Номер обращения: {ticket_id}\n"
+        f"Клиент: @{username}\n"
+        f"ID клиента: {chat_id}\n\n"
+        f"Ответить: /reply {ticket_id} текст\n"
+        f"Закрыть: /close {ticket_id}"
+    )
+
+
+def client_support_message(chat_id, message):
+    chat = get_open_chat(chat_id)
+    if not chat:
+        support_mode.discard(chat_id)
+        send(chat_id, "Обращение не найдено. Открой поддержку заново.")
+        return
+
+    db.execute(
+        "INSERT INTO support_messages (chat_id, sender, message) VALUES (?, ?, ?)",
+        (chat["id"], "client", message)
+    )
+    db.commit()
+
+    send(
+        ADMIN_ID,
+        f"СООБЩЕНИЕ В ПОДДЕРЖКУ №{chat['id']}\n\n"
+        f"От клиента ID {chat_id}:\n\n{message}\n\n"
+        f"Ответить: /reply {chat['id']} текст"
+    )
+    send(chat_id, "Сообщение отправлено поддержке.")
+
+
+def close_client_support(chat_id):
+    chat = get_open_chat(chat_id)
+    if not chat:
+        support_mode.discard(chat_id)
+        send(chat_id, "У тебя нет открытых обращений.")
+        return
+
+    db.execute("UPDATE support_chats SET status = 'Закрыт' WHERE id = ?", (chat["id"],))
+    db.commit()
+    support_mode.discard(chat_id)
+    send(chat_id, "Обращение закрыто. Спасибо за обращение!")
+    send(ADMIN_ID, f"Клиент закрыл обращение №{chat['id']}.")
+
+
+# =====================================
 # АДМИНИСТРАТОР
 # =====================================
 
 def admin_command(chat_id, text):
     if chat_id != ADMIN_ID:
-        return False
-
-    parts = text.split(maxsplit=2)
-    command = parts[0].lower()
-
-    if command == "/orders":
-        rows = db.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 30").fetchall()
-        if not rows:
-            send(chat_id, "Заказов пока нет.")
-            return True
-        answer = "ПОСЛЕДНИЕ ЗАКАЗЫ\n\n"
-        for order in rows:
-            answer += (
-                f"{order['order_number']} | {order['status']}\n"
-                f"Клиент: @{order['username']} [ID:{order['user_id']}]\n"
-                f"Тема: {order['topic']}\n"
-                f"Тариф: {order['tariff']}\n\n"
-            )
-        send(chat_id, answer)
-        return True
-
-    if command in ("/accept", "/reject"):
-        if len(parts) < 2:
-            send(chat_id, "Укажи номер заказа (например: /accept APEX-123456).")
-            return True
-
-        order_number = parts[1].upper()
-        order = db.execute("SELECT * FROM orders WHERE order_number = ?", (order_number,)).fetchone()
-        if not order:
-            send(chat_id, "Заказ не найден.")
-            return True
-
-        support_link = f"https://t.me{SECOND_BOT_USERNAME}?start={order['order_number']}"
-        if command == "/accept":
-            status = "Принят"
-            client_text = (
-                f"Твой заказ {order['order_number']} принят!\n\n"
-                f"Для общения с менеджером перейди в чат:\n{support_link}"
-            )
-        else:
-            status = "Отклонён"
-            client_text = f"К сожалению, заказ {order['order_number']} отклонён."
-
-        db.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order["id"]))
-        db.commit()
-
-        send(order["user_id"], client_text)
-        send(chat_id, f"Заказ {order['order_number']}: {status}.")
-        try:
-            send(GROUP_ID, f"Статус заказа {order['order_number']} изменён на: {status}")
-        except Exception:
-            pass
-        return True
-
-    return False
-
-
-# =====================================
-# ОБРАБОТКА СООБЩЕНИЙ
-# =====================================
-
-def handle(message):
-    chat_id = message["chat"]["id"]
-    if chat_id < 0:
-        return
-
-    text = message.get("text", "").strip()
-    user = message.get("from", {})
-    username = username_of(user)
-
-    if not text:
-        return
-
-    if chat_id == ADMIN_ID and text.startswith("/"):
-        if admin_command(chat_id, text):
-            return
-
-    if text == "/start":
-        users.pop(chat_id, None)
-        menu(chat_id)
-        return
-
-    if text == "Отмена":
-        users.pop(chat_id, None)
-        send(chat_id, "Оформление заказа отменено.")
-        menu(chat_id)
-        return
-
-    if text == "Оформить заказ":
-        start_order(chat_id)
-        return
-
-    if text == "Наши услуги":
-        show_services(chat_id)
-        return
-
-    if text == "Мои заказы":
-        my_orders(chat_id)
-        return
-
-    if text == "💬 Связаться с менеджером":
