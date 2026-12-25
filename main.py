@@ -24,7 +24,7 @@ if not all([PROXY_HOST, PROXY_PORT, PROXY_USER, PROXY_PASS]):
     raise ValueError("Заполни все данные прокси в начале кода")
 
 ADMIN_ID = int(ADMIN_ID)
-API = f"https://telegram.org{TOKEN}/"
+API = f"https://api.telegram.org/bot{TOKEN}/"
 
 proxy_login = quote(PROXY_USER, safe="")
 proxy_password = quote(PROXY_PASS, safe="")
