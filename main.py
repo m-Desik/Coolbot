@@ -36,6 +36,18 @@ CREATE TABLE IF NOT EXISTS orders (
 )
 """)
 
+# ТАБЛИЦА ПОДДЕРЖКИ
+db.execute("""
+CREATE TABLE IF NOT EXISTS support_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    message TEXT NOT NULL,
+    status TEXT DEFAULT 'Открыто',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""")
+
 db.commit()
 
 users = {}
@@ -86,7 +98,7 @@ def menu(chat_id):
     keyboard = [
         ["Оформить заказ"],
         ["Наши услуги", "Мои заказы"],
-        ["Связаться"]
+        ["💬 Поддержка"]
     ]
 
     send(
@@ -104,6 +116,35 @@ def start_order(chat_id):
     keyboard.append(["Отмена"])
 
     send(chat_id, "Выбери тариф:", keyboard)
+
+
+# SUPPORT MESSAGE
+def support_message(chat_id, username, message):
+    cursor = db.execute("""
+        INSERT INTO support_messages
+        (user_id, username, message)
+        VALUES (?, ?, ?)
+    """, (chat_id, username, message))
+
+    db.commit()
+    ticket_id = cursor.lastrowid
+
+    send(
+        chat_id,
+        f"Обращение №{ticket_id} отправлено в поддержку APEX. "
+        "Ожидай ответа."
+    )
+
+    admin_text = (
+        f"💬 НОВОЕ ОБРАЩЕНИЕ №{ticket_id}\n\n"
+        f"Клиент: @{username or 'без username'}\n"
+        f"ID: {chat_id}\n\n"
+        f"Сообщение:\n{message}\n\n"
+        f"Ответить:\n/reply {ticket_id} Текст ответа\n"
+        f"Закрыть:\n/close {ticket_id}"
+    )
+
+    send(ADMIN_ID, admin_text)
 
 
 # NEXT QUESTION
@@ -191,6 +232,10 @@ def admin_command(chat_id, text):
 
     parts = text.split()
 
+    if not parts:
+        return
+
+    # СПИСОК ЗАКАЗОВ
     if parts[0] == "/orders":
         rows = db.execute("""
             SELECT id, tariff, topic, status
@@ -213,6 +258,70 @@ def admin_command(chat_id, text):
         send(chat_id, result)
         return
 
+    # ОТВЕТ КЛИЕНТУ
+    if parts[0] == "/reply":
+        if len(parts) < 3 or not parts[1].isdigit():
+            send(chat_id, "Формат: /reply ID текст ответа")
+            return
+
+        ticket_id = int(parts[1])
+        reply_text = " ".join(parts[2:])
+
+        row = db.execute(
+            "SELECT user_id, status FROM support_messages WHERE id = ?",
+            (ticket_id,)
+        ).fetchone()
+
+        if not row:
+            send(chat_id, "Обращение не найдено.")
+            return
+
+        if row[1] == "Закрыто":
+            send(chat_id, "Обращение уже закрыто.")
+            return
+
+        try:
+            send(
+                row[0],
+                f"💬 Ответ поддержки APEX:\n\n{reply_text}"
+            )
+
+            db.execute(
+                "UPDATE support_messages SET status = 'В работе' WHERE id = ?",
+                (ticket_id,)
+            )
+            db.commit()
+
+            send(chat_id, f"Ответ на обращение №{ticket_id} отправлен.")
+
+        except Exception as error:
+            send(chat_id, f"Ошибка отправки: {error}")
+
+        return
+
+    # ЗАКРЫТИЕ ОБРАЩЕНИЯ
+    if parts[0] == "/close":
+        if len(parts) != 2 or not parts[1].isdigit():
+            send(chat_id, "Формат: /close ID")
+            return
+
+        ticket_id = int(parts[1])
+
+        cursor = db.execute(
+            "UPDATE support_messages SET status = 'Закрыто' WHERE id = ?",
+            (ticket_id,)
+        )
+
+        db.commit()
+
+        if cursor.rowcount == 0:
+            send(chat_id, "Обращение не найдено.")
+        else:
+            send(chat_id, f"Обращение №{ticket_id} закрыто.")
+
+        return
+
+    # ПРИНЯТИЕ И ОТКЛОНЕНИЕ ЗАКАЗОВ
     if parts[0] in ("/accept", "/reject"):
         if len(parts) != 2 or not parts[1].isdigit():
             send(chat_id, "Формат: /accept 1 или /reject 1")
@@ -251,7 +360,15 @@ def admin_command(chat_id, text):
         send(chat_id, f"Заказ №{order_id}: {status}.")
         return
 
-    send(chat_id, "Команды: /orders, /accept ID, /reject ID")
+    send(
+        chat_id,
+        "Команды:\n"
+        "/orders — заказы\n"
+        "/accept ID — принять заказ\n"
+        "/reject ID — отклонить заказ\n"
+        "/reply ID текст — ответить клиенту\n"
+        "/close ID — закрыть обращение"
+    )
 
 
 # HANDLE MESSAGE
@@ -283,7 +400,27 @@ def handle(message):
 
     if text == "Отмена":
         users.pop(chat_id, None)
-        send(chat_id, "Оформление отменено.")
+        send(chat_id, "Действие отменено.")
+        menu(chat_id)
+        return
+
+    # SUPPORT BUTTON
+    if text == "💬 Поддержка":
+        users[chat_id] = {"step": "support"}
+
+        send(
+            chat_id,
+            "💬 Поддержка APEX\n\n"
+            "Напиши свой вопрос одним сообщением. "
+            "Администратор получит его и ответит тебе.",
+            [["Отмена"]]
+        )
+        return
+
+    # SUPPORT MESSAGE
+    if chat_id in users and users[chat_id]["step"] == "support":
+        support_message(chat_id, username, text)
+        users.pop(chat_id, None)
         menu(chat_id)
         return
 
@@ -322,10 +459,6 @@ def handle(message):
 
             send(chat_id, result)
 
-        return
-
-    if text == "Связаться":
-        send(chat_id, "Напиши администратору: @ТВОЙ_USERNAME")
         return
 
     if chat_id not in users:
@@ -371,7 +504,7 @@ def handle(message):
 
 
 # START BOT
-print("APEX BOT запущен без прокси!")
+print("APEX BOT запущен!")
 
 offset = 0
 
