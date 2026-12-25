@@ -1,47 +1,27 @@
 import sqlite3
 import time
 import requests
-from urllib.parse import quote
 
 print("=== APEX BOT ===")
 
-# ВПИШИ СВОИ ДАННЫЕ В КАВЫЧКИ НИЖЕ:
-TOKEN = "AAEiSo3I8x1pu5KGpnNtU8wQ_XKuFYcxpEk"        # Например: "123456789:AAF_твой_токен"
-ADMIN_ID = " 1466471916"     # Например: "987654321"
-
-PROXY_HOST = "45.128.246.249"   # Например: "192.168.1.1"
-PROXY_PORT = "9201"   # Например: "1080"
-PROXY_USER = "wQLtFU"   # Логин от прокси
-PROXY_PASS = "R3D2xa"   # Пароль от прокси
+# ДАННЫЕ БОТА
+TOKEN = "9294875776:AAEiSo3I8x1pu5KGpnNtU8wQ_XKuFYcxpEk"
+ADMIN_ID = "1466471916"
 
 TOKEN = TOKEN.strip()
 ADMIN_ID = str(ADMIN_ID).strip()
 
 if not TOKEN or not ADMIN_ID.isdigit():
-    raise ValueError("Проверь токен и Telegram ID в начале кода")
-
-if not all([PROXY_HOST, PROXY_PORT, PROXY_USER, PROXY_PASS]):
-    raise ValueError("Заполни все данные прокси в начале кода")
+    raise ValueError("Проверь TOKEN и ADMIN_ID")
 
 ADMIN_ID = int(ADMIN_ID)
+
+# TELEGRAM API
 API = f"https://api.telegram.org/bot{TOKEN}/"
 
-proxy_login = quote(PROXY_USER, safe="")
-proxy_password = quote(PROXY_PASS, safe="")
-
-PROXY_URL = (
-    f"socks5h://{proxy_login}:{proxy_password}"
-    f"@{PROXY_HOST}:{PROXY_PORT}"
-)
-
-session = requests.Session()
-session.trust_env = False
-session.proxies.update({
-    "http": PROXY_URL,
-    "https": PROXY_URL
-})
-
+# БАЗА ДАННЫХ
 db = sqlite3.connect("apex.db")
+
 db.execute("""
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,6 +35,7 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT DEFAULT 'Новая'
 )
 """)
+
 db.commit()
 
 users = {}
@@ -67,8 +48,9 @@ TARIFFS = [
 ]
 
 
+# TELEGRAM API FUNCTION
 def api(method, data=None):
-    response = session.post(
+    response = requests.post(
         API + method,
         json=data or {},
         timeout=(15, 45)
@@ -83,8 +65,12 @@ def api(method, data=None):
     return result["result"]
 
 
+# SEND MESSAGE
 def send(chat_id, text, keyboard=None):
-    data = {"chat_id": chat_id, "text": text}
+    data = {
+        "chat_id": chat_id,
+        "text": text
+    }
 
     if keyboard:
         data["reply_markup"] = {
@@ -95,22 +81,32 @@ def send(chat_id, text, keyboard=None):
     api("sendMessage", data)
 
 
+# MAIN MENU
 def menu(chat_id):
     keyboard = [
         ["Оформить заказ"],
         ["Наши услуги", "Мои заказы"],
         ["Связаться"]
     ]
-    send(chat_id, "APEX — презентации на высшем уровне.", keyboard)
+
+    send(
+        chat_id,
+        "APEX — презентации на высшем уровне.",
+        keyboard
+    )
 
 
+# START ORDER
 def start_order(chat_id):
     users[chat_id] = {"step": "tariff"}
+
     keyboard = [[x] for x in TARIFFS]
     keyboard.append(["Отмена"])
+
     send(chat_id, "Выбери тариф:", keyboard)
 
 
+# NEXT QUESTION
 def ask_next(chat_id):
     user = users[chat_id]
 
@@ -136,9 +132,15 @@ def ask_next(chat_id):
             f"Пожелания: {user['details']}\n\n"
             "Отправить заказ?"
         )
-        send(chat_id, text, [["Подтвердить"], ["Отмена"]])
+
+        send(
+            chat_id,
+            text,
+            [["Подтвердить"], ["Отмена"]]
+        )
 
 
+# SAVE ORDER
 def save_order(chat_id, username):
     user = users[chat_id]
 
@@ -181,6 +183,7 @@ def save_order(chat_id, username):
     users.pop(chat_id, None)
 
 
+# ADMIN COMMANDS
 def admin_command(chat_id, text):
     if chat_id != ADMIN_ID:
         send(chat_id, "Нет доступа.")
@@ -241,6 +244,7 @@ def admin_command(chat_id, text):
             "UPDATE orders SET status = ? WHERE id = ?",
             (status, order_id)
         )
+
         db.commit()
 
         send(row[0], message)
@@ -250,22 +254,31 @@ def admin_command(chat_id, text):
     send(chat_id, "Команды: /orders, /accept ID, /reject ID")
 
 
+# HANDLE MESSAGE
 def handle(message):
     chat_id = message["chat"]["id"]
     text = message.get("text", "").strip()
-    username = message.get("from", {}).get("username", "")
+
+    username = message.get(
+        "from", {}
+    ).get("username", "")
 
     if not text:
         return
 
     if text.startswith("/"):
-        if text == "/start":
+        command = text.split()[0].split("@")[0]
+
+        if command == "/start":
             users.pop(chat_id, None)
             menu(chat_id)
-        elif text == "/id":
+
+        elif command == "/id":
             send(chat_id, f"Твой Telegram ID: {chat_id}")
+
         else:
             admin_command(chat_id, text)
+
         return
 
     if text == "Отмена":
@@ -308,6 +321,7 @@ def handle(message):
                 )
 
             send(chat_id, result)
+
         return
 
     if text == "Связаться":
@@ -325,6 +339,7 @@ def handle(message):
         if text not in TARIFFS:
             send(chat_id, "Выбери тариф кнопкой.")
             return
+
         user["tariff"] = text
         user["step"] = "subject"
 
@@ -348,13 +363,15 @@ def handle(message):
         if text == "Подтвердить":
             save_order(chat_id, username)
             return
+
         send(chat_id, "Нажми «Подтвердить» или «Отмена».")
         return
 
     ask_next(chat_id)
 
 
-print("APEX BOT запущен через SOCKS5.")
+# START BOT
+print("APEX BOT запущен без прокси!")
 
 offset = 0
 
