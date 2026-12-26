@@ -4,21 +4,41 @@ import random
 import requests
 import hmac
 import hashlib
+import os
 
 # =====================================
-# APEX BOT 2.0
+# APEX BOT 2.1
 # =====================================
 
-TOKEN = "9294875776:AAEiSo3I8x1pu5KGpnNtU8wQ_XKuFYcxpEk"
+TOKEN = "9294875776:AAEiSo3I8x1pu5KGpnNtU8wQ_XKuFYcxpEk"  # Токен ПЕРВОГО бота
 ADMIN_ID = 1466471916
 GROUP_ID = -1001234567890
 SECOND_BOT_USERNAME = "ApexPresentaion01bot"
 
-# Одинаковый секрет в обоих ботах!
+# Должен совпадать с SHARED_SECRET второго бота
 SHARED_SECRET = "158369"
 
 API = f"https://api.telegram.org/bot{TOKEN.strip()}/"
 session = requests.Session()
+
+
+# =====================================
+# CONFIG CHECK
+# =====================================
+
+if not TOKEN.strip():
+    raise ValueError("Не указан TOKEN первого бота!")
+
+if not SHARED_SECRET.strip():
+    raise ValueError("Не указан SHARED_SECRET!")
+
+if not SECOND_BOT_USERNAME.strip():
+    raise ValueError("Не указан SECOND_BOT_USERNAME!")
+
+
+# =====================================
+# DATABASE
+# =====================================
 
 db = sqlite3.connect("apex.db", timeout=30)
 db.row_factory = sqlite3.Row
@@ -38,6 +58,7 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT DEFAULT 'Новая'
 )
 """)
+
 db.commit()
 
 users = {}
@@ -55,9 +76,14 @@ TARIFFS = [
 # =====================================
 
 def api(method, data=None):
-    r = session.post(API + method, json=data or {}, timeout=(15, 45))
-    r.raise_for_status()
-    result = r.json()
+    response = session.post(
+        API + method,
+        json=data or {},
+        timeout=(15, 45)
+    )
+
+    response.raise_for_status()
+    result = response.json()
 
     if not result.get("ok"):
         raise RuntimeError(result)
@@ -65,8 +91,11 @@ def api(method, data=None):
     return result["result"]
 
 
-def send(chat_id, text, keyboard=None):
-    data = {"chat_id": chat_id, "text": text}
+def send(chat_id, text, keyboard=None, inline_keyboard=None):
+    data = {
+        "chat_id": chat_id,
+        "text": str(text)
+    }
 
     if keyboard:
         data["reply_markup"] = {
@@ -74,7 +103,41 @@ def send(chat_id, text, keyboard=None):
             "resize_keyboard": True
         }
 
+    elif inline_keyboard:
+        data["reply_markup"] = {
+            "inline_keyboard": inline_keyboard
+        }
+
     return api("sendMessage", data)
+
+
+# =====================================
+# COPY BUTTONS
+# =====================================
+
+def copy_buttons(order_number=None, user_id=None):
+    buttons = []
+
+    if order_number:
+        buttons.append({
+            "text": "📋 Скопировать номер",
+            "copy_text": {
+                "text": str(order_number)
+            }
+        })
+
+    if user_id is not None:
+        buttons.append({
+            "text": "🆔 Скопировать ID",
+            "copy_text": {
+                "text": str(user_id)
+            }
+        })
+
+    if not buttons:
+        return None
+
+    return [buttons]
 
 
 # =====================================
@@ -92,7 +155,10 @@ def make_support_link(order_number, user_id):
 
     payload = f"o_{order_number}_{user_id}_{signature}"
 
-    return f"https://t.me/{SECOND_BOT_USERNAME}?start={payload}"
+    return (
+        f"https://t.me/{SECOND_BOT_USERNAME}"
+        f"?start={payload}"
+    )
 
 
 # =====================================
@@ -102,7 +168,8 @@ def make_support_link(order_number, user_id):
 def menu(chat_id):
     send(
         chat_id,
-        "APEX — презентации на высшем уровне.\n\nВыбери нужный раздел:",
+        "APEX — презентации на высшем уровне.\n\n"
+        "Выбери нужный раздел:",
         [
             ["Оформить заказ"],
             ["Наши услуги", "Мои заказы"],
@@ -122,7 +189,8 @@ def admin_menu():
 def admin_panel():
     send(
         ADMIN_ID,
-        "APEX CONTROL\n\nДобро пожаловать в панель администратора.",
+        "APEX CONTROL\n\n"
+        "Добро пожаловать в панель администратора.",
         admin_menu()
     )
 
@@ -143,7 +211,8 @@ def show_services(chat_id):
         "Индивидуальный дизайн, переходы и детали.\n\n"
         "APEX PROJECT — 3000–5000 ₽\n"
         "Комплексная проектная работа.\n\n"
-        "Цены действуют при заказе за неделю и более до сдачи."
+        "Цены действуют при заказе за неделю "
+        "и более до сдачи."
     )
 
 
@@ -173,7 +242,8 @@ def start_order(chat_id, username):
 
     send(
         chat_id,
-        "ОФОРМЛЕНИЕ ЗАКАЗА\n\nВыбери тариф:",
+        "ОФОРМЛЕНИЕ ЗАКАЗА\n\n"
+        "Выбери тариф:",
         [[x] for x in TARIFFS] + [["Отмена"]]
     )
 
@@ -203,8 +273,14 @@ def save_order(chat_id):
 
     db.execute("""
         INSERT INTO orders (
-            order_number, user_id, username,
-            tariff, subject, topic, deadline, details
+            order_number,
+            user_id,
+            username,
+            tariff,
+            subject,
+            topic,
+            deadline,
+            details
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (
@@ -234,6 +310,7 @@ def save_order(chat_id):
         f"Статус: Новая"
     )
 
+    # Сообщение клиенту
     send(
         chat_id,
         "СПАСИБО ЗА ЗАКАЗ!\n\n"
@@ -242,17 +319,25 @@ def save_order(chat_id):
         f"Тема: {data['topic']}\n"
         f"Срок: {data['deadline']}\n\n"
         "Чат с менеджером:\n"
-        f"{link}"
+        f"{link}",
+        inline_keyboard=copy_buttons(number)
     )
 
+    # Сообщение в группу
     try:
         send(GROUP_ID, card)
     except Exception as e:
-        print("GROUP ERROR:", e)
+        print("GROUP ERROR:", repr(e), flush=True)
 
+    # Уведомление администратору
     send(
         ADMIN_ID,
-        card + f"\n\nКоманды:\n/accept {number}\n/reject {number}\n/done {number}"
+        card
+        + f"\n\nКоманды:\n"
+        f"/accept {number}\n"
+        f"/reject {number}\n"
+        f"/done {number}",
+        inline_keyboard=copy_buttons(number, chat_id)
     )
 
     menu(chat_id)
@@ -264,26 +349,30 @@ def save_order(chat_id):
 
 def my_orders(chat_id):
     rows = db.execute("""
-        SELECT * FROM orders
+        SELECT *
+        FROM orders
         WHERE user_id=?
-        ORDER BY id DESC LIMIT 20
+        ORDER BY id DESC
+        LIMIT 20
     """, (chat_id,)).fetchall()
 
     if not rows:
         send(chat_id, "У тебя пока нет заказов.")
         return
 
-    result = "ТВОИ ЗАКАЗЫ\n\n"
+    send(chat_id, "ТВОИ ЗАКАЗЫ:")
 
     for row in rows:
-        result += (
-            f"Номер: {row['order_number']}\n"
+        send(
+            chat_id,
+            f"ЗАКАЗ {row['order_number']}\n\n"
             f"Тариф: {row['tariff']}\n"
             f"Тема: {row['topic']}\n"
-            f"Статус: {row['status']}\n\n"
+            f"Статус: {row['status']}",
+            inline_keyboard=copy_buttons(
+                row["order_number"]
+            )
         )
-
-    send(chat_id, result)
 
 
 # =====================================
@@ -292,28 +381,34 @@ def my_orders(chat_id):
 
 def admin_orders():
     rows = db.execute("""
-        SELECT order_number, username, tariff, topic, status
-        FROM orders ORDER BY id DESC LIMIT 20
+        SELECT order_number, user_id, username,
+               tariff, topic, status
+        FROM orders
+        ORDER BY id DESC
+        LIMIT 20
     """).fetchall()
 
     if not rows:
         send(ADMIN_ID, "Заказов пока нет.")
         return
 
-    text = "ПОСЛЕДНИЕ ЗАКАЗЫ\n\n"
+    send(ADMIN_ID, "ПОСЛЕДНИЕ ЗАКАЗЫ:")
 
     for r in rows:
-        text += (
-            f"№ {r['order_number']}\n"
+        send(
+            ADMIN_ID,
+            f"ЗАКАЗ {r['order_number']}\n\n"
             f"Клиент: @{r['username']}\n"
+            f"ID: {r['user_id']}\n"
             f"Тариф: {r['tariff']}\n"
             f"Тема: {r['topic']}\n"
             f"Статус: {r['status']}\n\n"
+            f"/order {r['order_number']}",
+            inline_keyboard=copy_buttons(
+                r["order_number"],
+                r["user_id"]
+            )
         )
-
-    text += "Подробнее: /order APEX-123456"
-
-    send(ADMIN_ID, text)
 
 
 def admin_stats():
@@ -353,20 +448,31 @@ def admin_clients():
         SELECT user_id, username, COUNT(*) AS total
         FROM orders
         GROUP BY user_id
-        ORDER BY MAX(id) DESC LIMIT 20
+        ORDER BY MAX(id) DESC
+        LIMIT 20
     """).fetchall()
 
-    text = "КЛИЕНТЫ APEX\n\n"
+    if not rows:
+        send(ADMIN_ID, "Клиентов пока нет.")
+        return
+
+    send(ADMIN_ID, "КЛИЕНТЫ APEX:")
 
     for r in rows:
-        text += (
-            f"@{r['username']}\n"
+        send(
+            ADMIN_ID,
+            f"Клиент: @{r['username']}\n"
             f"ID: {r['user_id']}\n"
-            f"Заказов: {r['total']}\n\n"
+            f"Заказов: {r['total']}",
+            inline_keyboard=copy_buttons(
+                user_id=r["user_id"]
+            )
         )
 
-    send(ADMIN_ID, text if rows else "Клиентов пока нет.")
 
+# =====================================
+# ADMIN COMMANDS
+# =====================================
 
 def admin_command(text):
     parts = text.split()
@@ -380,6 +486,7 @@ def admin_command(text):
         admin_panel()
         return
 
+    # Просмотр заказа
     if command == "/order" and len(parts) == 2:
         row = db.execute(
             "SELECT * FROM orders WHERE order_number=?",
@@ -403,10 +510,15 @@ def admin_command(text):
             f"Статус: {row['status']}\n\n"
             f"/accept {row['order_number']}\n"
             f"/reject {row['order_number']}\n"
-            f"/done {row['order_number']}"
+            f"/done {row['order_number']}",
+            inline_keyboard=copy_buttons(
+                row["order_number"],
+                row["user_id"]
+            )
         )
         return
 
+    # Изменение статуса
     if command in ("/accept", "/reject", "/done") and len(parts) == 2:
         statuses = {
             "/accept": "Принята",
@@ -429,21 +541,26 @@ def admin_command(text):
             "UPDATE orders SET status=? WHERE order_number=?",
             (statuses[command], number)
         )
+
         db.commit()
 
         send(
             row["user_id"],
-            f"ℹ️ Статус заказа {number} изменён: {statuses[command]}"
+            f"ℹ️ Статус заказа {number} изменён: "
+            f"{statuses[command]}"
         )
 
-        send(ADMIN_ID, f"Статус {number}: {statuses[command]}")
+        send(
+            ADMIN_ID,
+            f"Статус {number}: {statuses[command]}"
+        )
         return
 
     send(
         ADMIN_ID,
-        "Команды:\n"
+        "КОМАНДЫ APEX:\n\n"
         "/admin — панель\n"
-        "/order APEX-123456 — заказ\n"
+        "/order APEX-123456 — посмотреть заказ\n"
         "/accept APEX-123456 — принять\n"
         "/reject APEX-123456 — отклонить\n"
         "/done APEX-123456 — завершить"
@@ -458,15 +575,23 @@ def handle_message(msg):
     chat_id = msg["chat"]["id"]
     text = msg.get("text", "").strip()
 
-    username = msg.get("from", {}).get("username") or "без_username"
+    username = (
+        msg.get("from", {}).get("username")
+        or "без_username"
+    )
 
+    # Администратор
     if chat_id == ADMIN_ID:
+
         if text == "📦 Все заказы":
             admin_orders()
+
         elif text == "📊 Статистика":
             admin_stats()
+
         elif text == "👥 Клиенты":
             admin_clients()
+
         elif text == "⚙️ Управление":
             send(
                 ADMIN_ID,
@@ -476,19 +601,25 @@ def handle_message(msg):
                 "/reject APEX-123456 — отклонить\n"
                 "/done APEX-123456 — завершить"
             )
+
         elif text == "🏠 Меню":
             admin_panel()
+
         elif text.startswith("/"):
             admin_command(text)
+
         return
 
+    # Игнорируем группы и каналы
     if chat_id < 0:
         return
 
+    # Старт
     if text.startswith("/start"):
         menu(chat_id)
         return
 
+    # Основное меню
     if text == "Оформить заказ":
         start_order(chat_id, username)
         return
@@ -509,6 +640,7 @@ def handle_message(msg):
         )
         return
 
+    # Оформление заказа
     if chat_id in users:
         user = users[chat_id]
 
@@ -517,9 +649,14 @@ def handle_message(msg):
             menu(chat_id)
             return
 
+        if not text:
+            send(chat_id, "Отправь ответ текстовым сообщением.")
+            return
+
         user["username"] = username
 
         if user["step"] == "tariff":
+
             if text not in TARIFFS:
                 send(chat_id, "Выбери тариф кнопкой.")
                 return
@@ -554,7 +691,9 @@ def handle_message(msg):
 # START
 # =====================================
 
-print("APEX BOT STARTED", flush=True)
+print("=================================", flush=True)
+print("       APEX BOT 2.1 STARTED", flush=True)
+print("=================================", flush=True)
 
 offset = 0
 
@@ -575,9 +714,18 @@ while True:
             if "message" in update:
                 try:
                     handle_message(update["message"])
+
                 except Exception as e:
-                    print("MESSAGE ERROR:", repr(e), flush=True)
+                    print(
+                        "MESSAGE ERROR:",
+                        repr(e),
+                        flush=True
+                    )
 
     except Exception as e:
-        print("BOT ERROR:", repr(e), flush=True)
+        print(
+            "BOT ERROR:",
+            repr(e),
+            flush=True
+        )
         time.sleep(5)
